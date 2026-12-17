@@ -25,10 +25,40 @@
     </div>
   </header>
 
-  <main class="workspace">
+  <!-- Screen 1: Landing / Login -->
+  <section id="landingView" class="view-screen hidden">
+    <div class="hero-card">
+      <div class="hero-badge">◆ Prism for Ease</div>
+      <h1>Collaborative LaTeX Paper Writing, Zero Setup</h1>
+      <p>
+        Write, compile, and preview academic LaTeX papers directly in your browser with real-time multi-collaborator sync.
+      </p>
+      <a class="btn primary hero-btn" href="/auth/google">Sign in with Google</a>
+    </div>
+  </section>
+
+  <!-- Screen 2: Projects Dashboard -->
+  <section id="projectsView" class="view-screen hidden">
+    <div class="projects-container">
+      <div class="projects-header">
+        <div>
+          <h2>Your Projects</h2>
+          <p class="muted-text">Create a blank project, rename it, or open one to start writing and sharing.</p>
+        </div>
+        <button id="newProjectBtn" class="btn primary">+ New Blank Project</button>
+      </div>
+      <div id="projectsList" class="projects-grid"></div>
+    </div>
+  </section>
+
+  <!-- Screen 3: Editor -->
+  <main id="editorView" class="workspace hidden">
     <section class="pane editor-pane">
       <div class="pane-header">
-        <span>main.tex</span>
+        <div class="editor-title-group">
+          <button id="backToProjectsBtn" class="btn small">← Projects</button>
+          <span id="projectTitleDisplay" class="project-title" title="Click to rename">Untitled Project</span>
+        </div>
         <span id="compileStatus" class="status">Ready</span>
       </div>
       <textarea id="latexEditor" spellcheck="false"></textarea>

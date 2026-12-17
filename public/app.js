@@ -30,6 +30,14 @@ const compileLog = document.getElementById("compileLog");
 const downloadTexBtn = document.getElementById("downloadTexBtn");
 const printPdfBtn = document.getElementById("printPdfBtn");
 
+const landingView = document.getElementById("landingView");
+const projectsView = document.getElementById("projectsView");
+const editorView = document.getElementById("editorView");
+const projectsList = document.getElementById("projectsList");
+const newProjectBtn = document.getElementById("newProjectBtn");
+const backToProjectsBtn = document.getElementById("backToProjectsBtn");
+const projectTitleDisplay = document.getElementById("projectTitleDisplay");
+
 const settingsBtn = document.getElementById("settingsBtn");
 const loginBtn = document.getElementById("loginBtn");
 const logoutBtn = document.getElementById("logoutBtn");
@@ -131,11 +139,110 @@ editor.addEventListener("input", () => {
 // --- Real-Time Collaboration (Yjs + Cloudflare Durable Objects WebSocket) ---
 const params = new URLSearchParams(window.location.search);
 let roomId = params.get("room");
-if (!roomId) {
-  roomId = Math.random().toString(36).slice(2, 8);
-  params.set("room", roomId);
-  window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
+let currentUser = null;
+
+function getProjectsKey() {
+  return `prism_projects_${currentUser?.email || "anon"}`;
 }
+
+function loadProjects() {
+  try {
+    return JSON.parse(localStorage.getItem(getProjectsKey()) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function saveProjects(list) {
+  localStorage.setItem(getProjectsKey(), JSON.stringify(list));
+}
+
+function openProject(id, title) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("room", id);
+  window.history.pushState({}, "", url.toString());
+  roomId = id;
+  if (projectTitleDisplay && title) {
+    projectTitleDisplay.textContent = title;
+  }
+  landingView.classList.add("hidden");
+  projectsView.classList.add("hidden");
+  editorView.classList.remove("hidden");
+  compileLatex();
+  startCollab(id);
+}
+
+function renderProjects() {
+  const projects = loadProjects();
+  projectsList.innerHTML = "";
+  if (projects.length === 0) {
+    projectsList.innerHTML = `<p class="muted-text">No projects yet. Click "+ New Blank Project" to start.</p>`;
+    return;
+  }
+  for (const p of projects) {
+    const card = document.createElement("div");
+    card.className = "project-card";
+    card.innerHTML = `
+      <div class="project-card-title">${p.title}</div>
+      <div class="project-card-meta">Room: ${p.id}</div>
+      <div class="project-card-actions">
+        <button class="btn small rename-btn">Rename</button>
+        <button class="btn small delete-btn">Delete</button>
+      </div>
+    `;
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
+      openProject(p.id, p.title);
+    });
+    card.querySelector(".rename-btn").addEventListener("click", () => {
+      const next = prompt("Project name:", p.title);
+      if (next && next.trim()) {
+        p.title = next.trim();
+        saveProjects(projects);
+        renderProjects();
+      }
+    });
+    card.querySelector(".delete-btn").addEventListener("click", () => {
+      saveProjects(projects.filter((x) => x.id !== p.id));
+      renderProjects();
+    });
+    projectsList.appendChild(card);
+  }
+}
+
+newProjectBtn?.addEventListener("click", () => {
+  const id = Math.random().toString(36).slice(2, 8);
+  const projects = loadProjects();
+  const newProj = { id, title: "Untitled Project", createdAt: Date.now() };
+  projects.unshift(newProj);
+  saveProjects(projects);
+  editor.value = DEFAULT_LATEX;
+  openProject(id, newProj.title);
+});
+
+backToProjectsBtn?.addEventListener("click", () => {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("room");
+  window.history.pushState({}, "", url.toString());
+  roomId = null;
+  editorView.classList.add("hidden");
+  projectsView.classList.remove("hidden");
+  renderProjects();
+});
+
+projectTitleDisplay?.addEventListener("click", () => {
+  if (!roomId) return;
+  const next = prompt("Rename project:", projectTitleDisplay.textContent);
+  if (next && next.trim()) {
+    projectTitleDisplay.textContent = next.trim();
+    const projects = loadProjects();
+    const found = projects.find((p) => p.id === roomId);
+    if (found) {
+      found.title = next.trim();
+      saveProjects(projects);
+    }
+  }
+});
 
 shareBtn.addEventListener("click", async () => {
   await navigator.clipboard.writeText(window.location.href);
@@ -143,9 +250,14 @@ shareBtn.addEventListener("click", async () => {
   setTimeout(() => (shareBtn.textContent = "Copy Share Link"), 1500);
 });
 
-(function initCollab() {
+let activeWs = null;
+function startCollab(targetRoomId) {
+  if (activeWs) {
+    activeWs.close();
+  }
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${window.location.host}/ws/${encodeURIComponent(roomId)}`);
+  const ws = new WebSocket(`${proto}//${window.location.host}/ws/${encodeURIComponent(targetRoomId)}`);
+  activeWs = ws;
   let isRemote = false;
   const incomingChunks = new Map();
 
@@ -227,6 +339,30 @@ logoutBtn.addEventListener("click", async () => {
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => sendChunked(editor.value), 120);
   });
+}
+
+(async function initApp() {
+  try {
+    const res = await fetch("/api/me");
+    const { user } = await res.json();
+    currentUser = user;
+    if (user) {
+      loginBtn.textContent = user.name || user.email;
+      loginBtn.removeAttribute("href");
+      logoutBtn.classList.remove("hidden");
+      if (roomId) {
+        const found = loadProjects().find((p) => p.id === roomId);
+        openProject(roomId, found?.title || "Shared Project");
+      } else {
+        projectsView.classList.remove("hidden");
+        renderProjects();
+      }
+    } else {
+      landingView.classList.remove("hidden");
+    }
+  } catch {
+    landingView.classList.remove("hidden");
+  }
 })();
 
 compileBtn.addEventListener("click", compileLatex);
