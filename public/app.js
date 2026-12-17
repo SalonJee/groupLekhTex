@@ -31,6 +31,8 @@ const downloadTexBtn = document.getElementById("downloadTexBtn");
 const printPdfBtn = document.getElementById("printPdfBtn");
 
 const settingsBtn = document.getElementById("settingsBtn");
+const loginBtn = document.getElementById("loginBtn");
+const logoutBtn = document.getElementById("logoutBtn");
 const peersBadge = document.getElementById("peersBadge");
 const shareBtn = document.getElementById("shareBtn");
 const settingsDialog = document.getElementById("settingsDialog");
@@ -195,6 +197,23 @@ shareBtn.addEventListener("click", async () => {
             editor.value = next;
             editor.setSelectionRange(Math.min(start, next.length), Math.min(end, next.length));
             compileLatex();
+
+(async function initAuth() {
+  try {
+    const res = await fetch("/api/me");
+    const { user } = await res.json();
+    if (user) {
+      loginBtn.textContent = user.name || user.email;
+      loginBtn.removeAttribute("href");
+      logoutBtn.classList.remove("hidden");
+    }
+  } catch {}
+})();
+
+logoutBtn.addEventListener("click", async () => {
+  await fetch("/api/logout", { method: "POST" });
+  window.location.reload();
+});
             isRemote = false;
           }
         }
@@ -227,14 +246,14 @@ printPdfBtn.addEventListener("click", () => {
   previewFrame.contentWindow?.print();
 });
 
-settingsBtn.addEventListener("click", () => {
+settingsBtn?.addEventListener("click", () => {
   apiKeyInput.value = localStorage.getItem(STORAGE_API_KEY) || "";
   settingsDialog.showModal();
 });
 
-closeSettingsBtn.addEventListener("click", () => settingsDialog.close());
+closeSettingsBtn?.addEventListener("click", () => settingsDialog.close());
 
-saveSettingsBtn.addEventListener("click", (e) => {
+saveSettingsBtn?.addEventListener("click", (e) => {
   e.preventDefault();
   localStorage.setItem(STORAGE_API_KEY, apiKeyInput.value.trim());
   settingsDialog.close();
@@ -285,7 +304,7 @@ async function sendToGemini(promptText) {
   }
 }
 
-aiForm.addEventListener("submit", (e) => {
+aiForm?.addEventListener("submit", (e) => {
   e.preventDefault();
   const promptText = aiPrompt.value.trim();
   if (!promptText) return;
@@ -301,3 +320,20 @@ document.querySelectorAll(".chip").forEach((btn) => {
 });
 
 compileLatex();
+
+(async function initAuth() {
+  try {
+    const res = await fetch("/api/me");
+    const { user } = await res.json();
+    if (user) {
+      loginBtn.textContent = user.name || user.email;
+      loginBtn.removeAttribute("href");
+      logoutBtn.classList.remove("hidden");
+    }
+  } catch {}
+})();
+
+logoutBtn.addEventListener("click", async () => {
+  await fetch("/api/logout", { method: "POST" });
+  window.location.reload();
+});

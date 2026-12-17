@@ -5,6 +5,8 @@ export { CollabRoom } from "./room";
 type Bindings = {
   ASSETS: Fetcher;
   COLLAB_ROOM: DurableObjectNamespace;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 };
 
 interface GeminiRequestBody {
@@ -28,6 +30,83 @@ app.use("/api/*", cors());
 
 app.get("/api/health", (c) => {
   return c.json({ ok: true, service: "prism-for-ease" });
+});
+
+app.get("/api/me", (c) => {
+  const cookie = c.req.header("Cookie") || "";
+  const match = cookie.match(/prism_user=([^;]+)/);
+  if (!match) return c.json({ user: null });
+  try {
+    const user = JSON.parse(atob(decodeURIComponent(match[1])));
+    return c.json({ user });
+  } catch {
+    return c.json({ user: null });
+  }
+});
+
+app.post("/api/logout", (c) => {
+  c.header("Set-Cookie", "prism_user=; Path=/; Max-Age=0; SameSite=Lax");
+  return c.json({ ok: true });
+});
+
+app.get("/auth/google", (c) => {
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  if (!clientId) {
+    return c.text("GOOGLE_CLIENT_ID is not configured.", 500);
+  }
+  const url = new URL(c.req.url);
+  const redirectUri = `${url.origin}/auth/google/callback`;
+  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authUrl.searchParams.set("client_id", clientId);
+  authUrl.searchParams.set("redirect_uri", redirectUri);
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("scope", "openid email profile");
+  authUrl.searchParams.set("prompt", "select_account");
+  return c.redirect(authUrl.toString());
+});
+
+app.get("/auth/google/callback", async (c) => {
+  const code = c.req.query("code");
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
+  if (!code || !clientId || !clientSecret) {
+    return c.redirect("/?auth_error=missing_config");
+  }
+
+  const url = new URL(c.req.url);
+  const redirectUri = `${url.origin}/auth/google/callback`;
+
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    }),
+  });
+
+  if (!tokenRes.ok) {
+    return c.redirect("/?auth_error=token_exchange_failed");
+  }
+
+  const tokenData = (await tokenRes.json()) as { access_token?: string };
+  if (!tokenData.access_token) {
+    return c.redirect("/?auth_error=no_access_token");
+  }
+
+  const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+    headers: { Authorization: `Bearer ${tokenData.access_token}` },
+  });
+  const userInfo = (await userRes.json()) as { name?: string; email?: string; picture?: string };
+
+  const encoded = encodeURIComponent(
+    btoa(JSON.stringify({ name: userInfo.name, email: userInfo.email, picture: userInfo.picture }))
+  );
+  c.header("Set-Cookie", `prism_user=${encoded}; Path=/; Max-Age=604800; SameSite=Lax`);
+  return c.redirect("/");
 });
 
 app.get("/ws/:roomId", (c) => {

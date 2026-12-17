@@ -19,7 +19,9 @@
       <button id="compileBtn" class="btn primary">Compile</button>
       <button id="downloadTexBtn" class="btn">Download .tex</button>
       <button id="printPdfBtn" class="btn">Export PDF</button>
-      <button id="settingsBtn" class="btn">Gemini Key</button>
+      <span class="badge" title="Gemini AI assistant is not available yet">AI: Coming Soon</span>
+      <a id="loginBtn" class="btn" href="/auth/google">Sign in with Google</a>
+      <button id="logoutBtn" class="btn hidden">Sign out</button>
     </div>
   </header>
 
@@ -39,31 +41,6 @@
       </div>
       <iframe id="previewFrame" title="LaTeX Preview"></iframe>
     </section>
-
-    <aside class="pane ai-pane">
-      <div class="pane-header">
-        <span>Gemini Assistant</span>
-        <select id="modelSelect" title="Gemini Model">
-          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-          <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-          <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-        </select>
-      </div>
-      <div class="quick-actions">
-        <button class="chip" data-prompt="Fix any LaTeX syntax or compilation errors in my document.">Fix Errors</button>
-        <button class="chip" data-prompt="Improve the academic tone and clarity of my paper.">Academic Tone</button>
-        <button class="chip" data-prompt="Write a concise abstract based on the current paper.">Write Abstract</button>
-      </div>
-      <div id="aiMessages" class="ai-messages">
-        <div class="msg system">
-          Add your Google Gemini API key (top right) to draft sections, fix LaTeX errors, and format equations using your own Google account quota.
-        </div>
-      </div>
-      <form id="aiForm" class="ai-form">
-        <textarea id="aiPrompt" rows="3" placeholder="Ask Gemini to write, edit, or debug LaTeX..."></textarea>
-        <button type="submit" id="aiSendBtn" class="btn primary">Send</button>
-      </form>
-    </aside>
   </main>
 
   <dialog id="settingsDialog" class="dialog">
