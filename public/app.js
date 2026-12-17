@@ -1,0 +1,297 @@
+const DEFAULT_LATEX = `\\documentclass{article}
+\\title{Prism for Ease: Client-Side LaTeX with Gemini}
+\\author{Your Name}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+
+\\begin{abstract}
+This is a live client-side LaTeX paper compiled directly in your browser. Use the Gemini Assistant on the right to draft sections, fix errors, and polish your writing.
+\\end{abstract}
+
+\\section{Introduction}
+Writing academic papers is faster when compilation and AI assistance live side by side. For example, Einstein's mass-energy equivalence is $E = mc^2$.
+
+\\section{Methodology}
+We compile LaTeX locally in the browser and route AI prompts to Google Gemini using your own API key.
+
+\\end{document}
+`;
+
+const STORAGE_TEX_KEY = "prism_for_ease_tex";
+const STORAGE_API_KEY = "prism_for_ease_gemini_key";
+
+const editor = document.getElementById("latexEditor");
+const previewFrame = document.getElementById("previewFrame");
+const compileBtn = document.getElementById("compileBtn");
+const compileStatus = document.getElementById("compileStatus");
+const compileLog = document.getElementById("compileLog");
+const downloadTexBtn = document.getElementById("downloadTexBtn");
+const printPdfBtn = document.getElementById("printPdfBtn");
+
+const settingsBtn = document.getElementById("settingsBtn");
+const peersBadge = document.getElementById("peersBadge");
+const shareBtn = document.getElementById("shareBtn");
+const settingsDialog = document.getElementById("settingsDialog");
+const apiKeyInput = document.getElementById("apiKeyInput");
+const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+const closeSettingsBtn = document.getElementById("closeSettingsBtn");
+
+const aiForm = document.getElementById("aiForm");
+const aiPrompt = document.getElementById("aiPrompt");
+const aiMessages = document.getElementById("aiMessages");
+const modelSelect = document.getElementById("modelSelect");
+
+let lastCompileError = "";
+
+editor.value = localStorage.getItem(STORAGE_TEX_KEY) || DEFAULT_LATEX;
+
+let latexModule = null;
+
+async function loadLatexEngine() {
+  if (latexModule) return latexModule;
+  const urls = [
+    "https://cdn.jsdelivr.net/npm/latex.js@0.12.6/+esm",
+    "https://esm.sh/latex.js@0.12.6",
+  ];
+  let lastErr;
+  for (const url of urls) {
+    try {
+      latexModule = await import(url);
+      return latexModule;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error("Failed to load latex.js");
+}
+
+async function compileLatex() {
+  const source = editor.value;
+  localStorage.setItem(STORAGE_TEX_KEY, source);
+
+  compileStatus.textContent = "Compiling...";
+  compileStatus.className = "status";
+
+  try {
+    const { parse, HtmlGenerator } = await loadLatexEngine();
+    const generator = new HtmlGenerator({ hyphenate: false });
+    const doc = parse(source, { generator }).htmlDocument();
+    const extraHead = `
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/latex.js@0.12.6/dist/css/article.css" />
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+      <style>
+        html, body {
+          background: #e5e7eb;
+          margin: 0;
+          padding: 24px 0;
+          font-family: "Latin Modern Roman", "Computer Modern", Georgia, serif;
+        }
+        body > .body, .latex-paper {
+          background: #ffffff;
+          max-width: 816px;
+          min-height: 1056px;
+          margin: 0 auto;
+          padding: 72px 84px;
+          box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
+          box-sizing: border-box;
+        }
+        @media print {
+          html, body { background: #ffffff; padding: 0; }
+          body > .body, .latex-paper { box-shadow: none; margin: 0; padding: 0; max-width: none; }
+        }
+      </style>
+    `;
+    const html = `<!DOCTYPE html>${doc.documentElement.outerHTML.replace("</head>", `${extraHead}</head>`)}`;
+    previewFrame.srcdoc = html;
+
+    lastCompileError = "";
+    compileLog.classList.add("hidden");
+    compileLog.textContent = "";
+    compileStatus.textContent = "Compiled";
+    compileStatus.className = "status ok";
+  } catch (err) {
+    lastCompileError = err instanceof Error ? err.message : String(err);
+    compileLog.textContent = lastCompileError;
+    compileLog.classList.remove("hidden");
+    compileStatus.textContent = "Error";
+    compileStatus.className = "status err";
+  }
+}
+
+let compileTimer;
+editor.addEventListener("input", () => {
+  clearTimeout(compileTimer);
+  compileTimer = setTimeout(compileLatex, 350);
+});
+
+// --- Real-Time Collaboration (Yjs + Cloudflare Durable Objects WebSocket) ---
+const params = new URLSearchParams(window.location.search);
+let roomId = params.get("room");
+if (!roomId) {
+  roomId = Math.random().toString(36).slice(2, 8);
+  params.set("room", roomId);
+  window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
+}
+
+shareBtn.addEventListener("click", async () => {
+  await navigator.clipboard.writeText(window.location.href);
+  shareBtn.textContent = "Copied!";
+  setTimeout(() => (shareBtn.textContent = "Copy Share Link"), 1500);
+});
+
+(async function initCollab() {
+  try {
+    const Y = await import("https://esm.sh/yjs@13.6.18");
+    const ydoc = new Y.Doc();
+    const ytext = ydoc.getText("latex");
+    let isRemote = false;
+
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/${encodeURIComponent(roomId)}`);
+    ws.binaryType = "arraybuffer";
+
+    ws.addEventListener("open", () => {
+      if (ytext.length === 0 && editor.value) {
+        ydoc.transact(() => ytext.insert(0, editor.value), "local");
+      }
+      ws.send(Y.encodeStateAsUpdate(ydoc));
+    });
+
+    ws.addEventListener("message", (event) => {
+      if (typeof event.data === "string") {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "peers") {
+            peersBadge.textContent = `${msg.count} online`;
+          }
+        } catch {}
+        return;
+      }
+
+      isRemote = true;
+      Y.applyUpdate(ydoc, new Uint8Array(event.data), "remote");
+      const next = ytext.toString();
+      if (next && next !== editor.value) {
+        const start = editor.selectionStart;
+        const end = editor.selectionEnd;
+        editor.value = next;
+        editor.setSelectionRange(Math.min(start, next.length), Math.min(end, next.length));
+        compileLatex();
+      }
+      isRemote = false;
+    });
+
+    ydoc.on("update", (_update, origin) => {
+      if (origin === "local" && ws.readyState === WebSocket.OPEN) {
+        ws.send(Y.encodeStateAsUpdate(ydoc));
+      }
+    });
+
+    editor.addEventListener("input", () => {
+      if (isRemote) return;
+      const current = ytext.toString();
+      const next = editor.value;
+      if (current === next) return;
+      ydoc.transact(() => {
+        ytext.delete(0, current.length);
+        ytext.insert(0, next);
+      }, "local");
+    });
+  } catch (err) {
+    console.warn("Collab init failed:", err);
+  }
+})();
+
+compileBtn.addEventListener("click", compileLatex);
+
+downloadTexBtn.addEventListener("click", () => {
+  const blob = new Blob([editor.value], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "main.tex";
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+printPdfBtn.addEventListener("click", () => {
+  previewFrame.contentWindow?.focus();
+  previewFrame.contentWindow?.print();
+});
+
+settingsBtn.addEventListener("click", () => {
+  apiKeyInput.value = localStorage.getItem(STORAGE_API_KEY) || "";
+  settingsDialog.showModal();
+});
+
+closeSettingsBtn.addEventListener("click", () => settingsDialog.close());
+
+saveSettingsBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  localStorage.setItem(STORAGE_API_KEY, apiKeyInput.value.trim());
+  settingsDialog.close();
+});
+
+function appendMessage(role, text) {
+  const div = document.createElement("div");
+  div.className = `msg ${role}`;
+  div.textContent = text;
+  aiMessages.appendChild(div);
+  aiMessages.scrollTop = aiMessages.scrollHeight;
+}
+
+async function sendToGemini(promptText) {
+  const apiKey = localStorage.getItem(STORAGE_API_KEY) || "";
+  if (!apiKey) {
+    appendMessage("system", "Please set your Gemini API key first (click 'Gemini Key' in the top bar).");
+    settingsDialog.showModal();
+    return;
+  }
+
+  appendMessage("user", promptText);
+  const selectedText = editor.value.substring(editor.selectionStart, editor.selectionEnd);
+
+  try {
+    const res = await fetch("/api/gemini", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        apiKey,
+        model: modelSelect.value,
+        prompt: promptText,
+        latexContext: editor.value,
+        selectedText,
+        compileLog: lastCompileError,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      appendMessage("system", `Error: ${data.error || res.statusText}`);
+      return;
+    }
+
+    appendMessage("assistant", data.text || "(Empty response)");
+  } catch (err) {
+    appendMessage("system", `Network error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+aiForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const promptText = aiPrompt.value.trim();
+  if (!promptText) return;
+  aiPrompt.value = "";
+  sendToGemini(promptText);
+});
+
+document.querySelectorAll(".chip").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const promptText = btn.getAttribute("data-prompt");
+    if (promptText) sendToGemini(promptText);
+  });
+});
+
+compileLatex();
