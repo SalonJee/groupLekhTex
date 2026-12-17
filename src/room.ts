@@ -7,16 +7,21 @@ export class CollabRoom extends DurableObject {
     }
 
     const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
+    const client = pair[0];
+    const server = pair[1];
 
     this.ctx.acceptWebSocket(server);
 
     const saved = await this.ctx.storage.get<ArrayBuffer>("state");
-    if (saved) {
-      server.send(saved);
-    }
+    queueMicrotask(() => {
+      try {
+        if (saved && server.readyState === WebSocket.OPEN) {
+          server.send(saved);
+        }
+        this.broadcastCount();
+      } catch {}
+    });
 
-    this.broadcastCount();
     return new Response(null, { status: 101, webSocket: client });
   }
 

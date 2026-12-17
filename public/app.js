@@ -141,67 +141,73 @@ shareBtn.addEventListener("click", async () => {
   setTimeout(() => (shareBtn.textContent = "Copy Share Link"), 1500);
 });
 
-(async function initCollab() {
-  try {
-    const Y = await import("https://esm.sh/yjs@13.6.18");
-    const ydoc = new Y.Doc();
-    const ytext = ydoc.getText("latex");
-    let isRemote = false;
+(function initCollab() {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(`${proto}//${window.location.host}/ws/${encodeURIComponent(roomId)}`);
+  let isRemote = false;
+  const incomingChunks = new Map();
 
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/${encodeURIComponent(roomId)}`);
-    ws.binaryType = "arraybuffer";
+  function sendChunked(text) {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const id = Math.random().toString(36).slice(2, 8);
+    const chunkSize = 350;
+    const total = Math.max(1, Math.ceil(text.length / chunkSize));
+    for (let i = 0; i < total; i++) {
+      const data = text.slice(i * chunkSize, (i + 1) * chunkSize);
+      ws.send(JSON.stringify({ type: "chunk", id, index: i, total, data }));
+    }
+  }
 
-    ws.addEventListener("open", () => {
-      if (ytext.length === 0 && editor.value) {
-        ydoc.transact(() => ytext.insert(0, editor.value), "local");
-      }
-      ws.send(Y.encodeStateAsUpdate(ydoc));
-    });
+  ws.addEventListener("open", () => {
+    peersBadge.textContent = "1 online";
+  });
 
-    ws.addEventListener("message", (event) => {
-      if (typeof event.data === "string") {
-        try {
-          const msg = JSON.parse(event.data);
-          if (msg.type === "peers") {
-            peersBadge.textContent = `${msg.count} online`;
-          }
-        } catch {}
+  ws.addEventListener("close", () => {
+    peersBadge.textContent = "Disconnected";
+  });
+
+  ws.addEventListener("error", () => {
+    peersBadge.textContent = "WS Error";
+  });
+
+  ws.addEventListener("message", (event) => {
+    if (typeof event.data !== "string") return;
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "peers") {
+        peersBadge.textContent = `${msg.count} online`;
         return;
       }
-
-      isRemote = true;
-      Y.applyUpdate(ydoc, new Uint8Array(event.data), "remote");
-      const next = ytext.toString();
-      if (next && next !== editor.value) {
-        const start = editor.selectionStart;
-        const end = editor.selectionEnd;
-        editor.value = next;
-        editor.setSelectionRange(Math.min(start, next.length), Math.min(end, next.length));
-        compileLatex();
+      if (msg.type === "chunk") {
+        let entry = incomingChunks.get(msg.id);
+        if (!entry) {
+          entry = new Array(msg.total);
+          incomingChunks.set(msg.id, entry);
+        }
+        entry[msg.index] = msg.data;
+        if (entry.filter((x) => x !== undefined).length === msg.total) {
+          incomingChunks.delete(msg.id);
+          const next = entry.join("");
+          if (next !== editor.value) {
+            isRemote = true;
+            const start = editor.selectionStart;
+            const end = editor.selectionEnd;
+            editor.value = next;
+            editor.setSelectionRange(Math.min(start, next.length), Math.min(end, next.length));
+            compileLatex();
+            isRemote = false;
+          }
+        }
       }
-      isRemote = false;
-    });
+    } catch {}
+  });
 
-    ydoc.on("update", (_update, origin) => {
-      if (origin === "local" && ws.readyState === WebSocket.OPEN) {
-        ws.send(Y.encodeStateAsUpdate(ydoc));
-      }
-    });
-
-    editor.addEventListener("input", () => {
-      if (isRemote) return;
-      const current = ytext.toString();
-      const next = editor.value;
-      if (current === next) return;
-      ydoc.transact(() => {
-        ytext.delete(0, current.length);
-        ytext.insert(0, next);
-      }, "local");
-    });
-  } catch (err) {
-    console.warn("Collab init failed:", err);
-  }
+  let syncTimer;
+  editor.addEventListener("input", () => {
+    if (isRemote) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => sendChunked(editor.value), 120);
+  });
 })();
 
 compileBtn.addEventListener("click", compileLatex);
